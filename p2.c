@@ -15,6 +15,7 @@
 #include "arquivos.h"
 #include "sistema.h"
 #include "memoria.h"
+#include "procesos.h"
 
 #define MAXENTRADA 2048
 
@@ -67,6 +68,11 @@ static struct COMANDO C[]={
    {"recurse", Cmd_recurse},
    {"memfill", Cmd_memfill},
    {"memdump", Cmd_memdump},
+   {"walrus", Cmd_walrus},
+   {"fork", Cmd_fork},
+   {"getuid", Cmd_getuid},
+   {"setuid", Cmd_setuid},
+   {"prio", Cmd_prio},
    {NULL,NULL},
   };
 
@@ -105,6 +111,7 @@ int  main(int argc, char *argv[], char *ent[])
    char entrada[MAXENTRADA];
 
    InitializeOpenFiles();
+   EnviromentInit(ent);
 
    if (argv[1]==NULL)
         printf ("Ejecutando con path vacio: %s -p para importar el path\n",argv[0]);
