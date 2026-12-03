@@ -74,8 +74,9 @@ void Cmd_prio (char *tr[]) {
 
     if (tr[0] == NULL) {
         pid = getpid();
+    } else {
+        pid = (pid_t)atoi(tr[0]);
     }
-    pid = (pid_t)atoi(tr[0]);
 
 
     if (tr[0] == NULL || tr[1] == NULL) {
