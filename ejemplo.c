@@ -40,23 +40,24 @@ int ComprobarSegundoPlano (char *tr[])
     return 0;
 }
 
-
-void Proceso (char *tr[], int splano)
-{
-   pid_t pid;
-   void Cmd_exec (char **);
-   int background=splano || ComprobarSegundoPlano(tr);
-   if ((pid=fork())==-1){
-        perror ("Imposible crear proceso");
-        return;
+/*
+    void Proceso (char *tr[], int splano)
+    {
+    pid_t pid;
+    void Cmd_exec (char **);
+    int background=splano || ComprobarSegundoPlano(tr);
+    if ((pid=fork())==-1){
+            perror ("Imposible crear proceso");
+            return;
+            }
+    if (pid==0){  
+        Cmd_exec (tr);
+        exit(255);
         }
-  if (pid==0){  /*proceso hijo*/
-    Cmd_exec (tr);
-    exit(255); /*por si falla exec*/
+    if (!background) 
+        waitpid(pid,NULL,0);
     }
-  if (!background) 
-    waitpid(pid,NULL,0);
-}
+*/
 
 /*********************************************/
 /*************COMANDOS DEL SHELL************************/
@@ -74,21 +75,22 @@ void Cmd_autores(char *arg[])
     else if (!strcmp(arg[0],"-n"))
         printf ("Los nombres de los autores del shell son:\nAdrián Fandiño Suárez\nJuan David Sánchez-Seco Carvajal\n");
 }
+/*
+    void Cmd_exec (char *arg[])
+    {
+    if (execv(Ejecutable(arg[0]),arg)==-1)
+        perror ("Imposible ejecutar");
+    }
 
-void Cmd_exec (char *arg[])
-{
-  if (execv(Ejecutable(arg[0]),arg)==-1)
-	perror ("Imposible ejecutar");
-}
-
-void Cmd_splano (char *arg[])
-{
-  Proceso (arg,1);
-}
-void Cmd_pplano (char *arg[])
-{
-  Proceso(arg,0);
-}
+    void Cmd_splano (char *arg[])
+    {
+    Proceso (arg,1);
+    }
+    void Cmd_pplano (char *arg[])
+    {
+    Proceso(arg,0);
+    }
+*/
 
 void Cmd_chdir (char * arg[])
 {

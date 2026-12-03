@@ -7,13 +7,33 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/resource.h>
+#include <time.h>
 
 #include "procesos.h"
+#include "path.h"
 
 #define MAXVAR 1024
+#define MODO_EJEC   0
+#define MODO_PPLANO 1
+#define MODO_SPLANO 2
+
+#define EST_ACTIVE   0
+#define EST_FINISHED 1
+#define EST_SIGNALED 2
+#define EST_STOPPED  3
 
 extern char **environ;
 static char **main_envp = NULL;
+
+typedef struct {
+    pid_t pid;
+    char fecha[32];
+    int estado;
+    int info_estado;     // Código de salida (exit) o número de señal
+    char cmdline[1024];  // Array fijo: free(nodo) libera todo sin fugas
+} tProceso;
+
+static LISTASIMPLE LP = {NULL}; // Reutiliza LISTASIMPLE de listasimple.h
 
 void EnviromentInit(char *ent[]) {
     main_envp = ent;
@@ -59,7 +79,7 @@ void Cmd_fork (char *tr[])
     (void)tr;
 	
 	if ((pid=fork())==0){
-        /*VaciarListaProcesos(&LP); Depende de la implementaciÃģn de cada uno*/
+        BorrarLista(LP);
 		printf ("ejecutando proceso %d\n", getpid());
 	}
 	else if (pid!=-1)
@@ -202,5 +222,175 @@ void Cmd_changevar(char *tr[]) {
     } else {
         printf("Uso: changevar [-a|-e|-p] var valor\n");
     }
+}
+
+// progspec
+
+static char **ConstruirEntorno(char *tr[], int *indice_prog)
+{
+    int i = 0, pos;
+    char **nuevo_env = NULL;
+
+    // Usa BuscarVariable para detectar [VAR1] [VAR2]...
+    while (tr[i] != NULL && BuscarVariable(tr[i], environ) != -1) {
+        i++;
+    }
+
+    *indice_prog = i;
+
+    if (i == 0) {
+        return environ; // Si no hay variables iniciales, hereda todo environ
+    }
+
+    if ((nuevo_env = malloc((i + 1) * sizeof(char *))) == NULL) {
+        return NULL;
+    }
+
+    for (int j = 0; j < i; j++) {
+        pos = BuscarVariable(tr[j], environ);
+        nuevo_env[j] = environ[pos]; // Apunta directo a "VAR=VALOR" sin copiar
+    }
+    nuevo_env[i] = NULL;
+
+    return nuevo_env;
+}
+
+static int EjecutarProgspec(char *tr[])
+{
+    int idx_prog = 0;
+    char **env_exec;
+    char *ruta;
+
+    if (tr == NULL || tr[0] == NULL)
+        return -1;
+
+    
+    // Extraemos [VAR1] [VAR2]... y localizamos el índice del ejecutable
+    env_exec = ConstruirEntorno(tr, &idx_prog);
+    if (env_exec == NULL) {
+        perror("Imposible construir entorno");
+        return -1;
+    }
+
+    // Si solo escribieron variables sin ejecutable detrás (ej. "TERM HOME")
+    if (tr[idx_prog] == NULL) {
+        if (env_exec != environ)
+            free(env_exec);
+        errno = ENOENT;
+        perror("No ejecutado");
+        return -1;
+    }
+
+    // Usa Ejecutable() de path.c
+    ruta = Ejecutable(tr[idx_prog]);
+
+    // Sustituimos la imagen del proceso actual por el nuevo programa
+    execve(ruta, &tr[idx_prog], env_exec);
+
+    // Solo se llega aquí si execve falla
+    perror("No ejecutado");
+    if (env_exec != environ)
+        free(env_exec);
+    return -1;
+}
+
+#define MODO_EJEC   0
+#define MODO_PPLANO 1
+#define MODO_SPLANO 2
+
+static void AnyadirProcesoSegundoPlano(pid_t pid, char *tr[])
+{
+    tProceso *p;            // Puntero al nuevo nodo que guardaremos en la lista LP
+    time_t ahora;           // Guarda los segundos transcurridos desde 1970 (tiempo Epoch)
+    struct tm *tm_info;     // Estructura desglosada con año, mes, día, hora, minuto y segundo
+
+    // Reservamos memoria dinámica en el heap para que el nodo sobreviva al salir de la función
+    if ((p = malloc(sizeof(tProceso))) == NULL) {
+        perror("Imposible registrar proceso");
+        return;
+    }
+
+    // Rellenamos los identificadores y el estado inicial exigido por el enunciado
+    p->pid = pid;
+    p->estado = EST_ACTIVE;
+    p->info_estado = 0;
+
+    // Obtenemos la fecha y hora actuales del sistema y las formateamos como texto
+    time(&ahora);
+    tm_info = localtime(&ahora);
+    strftime(p->fecha, sizeof(p->fecha), "%Y/%m/%d %H:%M:%S", tm_info);
+
+    // Reconstruimos la línea de comandos uniendo los trozos de tr[] con espacios
+    p->cmdline[0] = '\0';   // Obligatorio: inicializamos la cadena vacía antes de usar strncat
+    for (int i = 0; tr[i] != NULL; i++) {
+        if (i > 0)
+            strncat(p->cmdline, " ", sizeof(p->cmdline) - strlen(p->cmdline) - 1);
+        strncat(p->cmdline, tr[i], sizeof(p->cmdline) - strlen(p->cmdline) - 1);
+    }
+
+    // Insertamos el puntero 'p' en LP usando AniadirElemento() de listasimple.c
+    if (AniadirElemento(LP, p) == -1) {
+        perror("Lista de procesos llena");
+        free(p);            // Si la lista está llena, liberamos 'p' para no dejar fugas en Valgrind
+    }
+}
+
+static void LanzarProceso(char *progspec[], int modo, int con_prio, int prio)
+{
+    pid_t pid; // Guarda el identificador de proceso devuelto por fork()
+
+    // Si no hay programa que ejecutar, salimos
+    if (progspec == NULL || progspec[0] == NULL)
+        return;
+
+    // Para ejec / ejecpri: se ejecuta sobre el propio shell SIN crear proceso hijo
+    if (modo == MODO_EJEC) {
+        if (con_prio && setpriority(PRIO_PROCESS, 0, prio) == -1)
+            perror("Imposible cambiar prioridad");
+        EjecutarProgspec(progspec);
+        // Si llega aquí, execve falló: hacemos return (NO exit) para no cerrar el shell
+        return;
+    }
+
+    // Casos pplano* y splano*: duplicamos el proceso actual con fork()
+    if ((pid = fork()) == -1) {
+        perror("Imposible crear proceso");
+        return;
+    }
+
+    // Código que ejecuta exclusivamente el proceso HIJO (pid == 0)
+    if (pid == 0) {
+        if (con_prio && setpriority(PRIO_PROCESS, 0, prio) == -1)
+            perror("Imposible cambiar prioridad");
+        EjecutarProgspec(progspec);
+        // si execve falla, el hijo debe morir para no duplicar el shell
+        exit(EXIT_FAILURE);
+    }
+
+    // Código que ejecuta exclusivamente el proceso PADRE (pid > 0)
+    if (modo == MODO_PPLANO) {
+        waitpid(pid, NULL, 0); // Primer plano: el shell espera a este hijo concreto
+    } else if (modo == MODO_SPLANO) {
+        AnyadirProcesoSegundoPlano(pid, progspec); // Segundo plano: lo encola y sigue
+    }
+}
+
+void Cmd_ejec(char *tr[]) { LanzarProceso(tr, MODO_EJEC, 0, 0); }
+void Cmd_pplano(char *tr[]) { LanzarProceso(tr, MODO_PPLANO, 0, 0); }
+void Cmd_splano(char *tr[]) { LanzarProceso(tr, MODO_SPLANO, 0, 0); }
+
+void Cmd_ejecpri(char *tr[]) {
+    if (tr[0] != NULL && tr[1] != NULL)
+        LanzarProceso(tr + 1, MODO_EJEC, 1, atoi(tr[0]));
+}
+
+void Cmd_pplanopri(char *tr[]) {
+    if (tr[0] != NULL && tr[1] != NULL)
+        LanzarProceso(tr + 1, MODO_PPLANO, 1, atoi(tr[0]));
+}
+
+void Cmd_splanopri(char *tr[]) {
+    if (tr[0] != NULL && tr[1] != NULL)
+        LanzarProceso(tr + 1, MODO_SPLANO, 1, atoi(tr[0]));
 }
 
