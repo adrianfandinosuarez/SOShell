@@ -62,6 +62,8 @@ void Proceso (char *tr[], int splano)
 /*************COMANDOS DEL SHELL************************/
 void Cmd_fin (char * arg[])  /*todos los cmd_ comparten prototipo*/
 {                            /*reciben los mismos parametros aunque no los usen*/
+    (void)arg;
+    PathClear();
     exit(0);
 }
 
@@ -135,9 +137,9 @@ void Cmd_path(char *arg[])
         PathPrint ();
     else if (!strcmp(arg[0],"-clear"))
         PathClear ();
-    else if (!strcmp(arg[0],"-import"))
+    else if (!strcmp(arg[0],"-path"))
         PathAddPath ();
-    else printf ("Opciones validas: -add|-del|-show|-clear|-import\n");
+else printf ("Opciones validas: -add|-del|-show|-clear|-path\n");
 } 
 
 void Cmd_importpath (char *arg[])
