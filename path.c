@@ -59,6 +59,7 @@ int PathAddPath (void)
     if ((p=getenv("PATH"))==NULL)
         return 0;
     strncpy(aux,p,MAXPATH-1);
+    aux[MAXPATH - 1] = '\0';
     if ((p=strtok(aux,":"))!=NULL)
         PathAdd(p);
     while ((p=strtok(NULL,":"))!=NULL){
