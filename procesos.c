@@ -46,32 +46,20 @@ void Cmd_getuid (char *tr[]) {
 void Cmd_setuid (char *tr[]) {
     uid_t uid;
     struct passwd *pw;
-    char *endptr;
-    long val;
 
-    if (tr[0] == NULL) {
+    if (tr[0] == NULL || (!strcmp(tr[0], "-l") && tr[1] == NULL)) {
         Cmd_getuid(tr);
         return;
     }
 
     if (!strcmp(tr[0], "-l")) {
-        if (tr[1] == NULL) {
-            printf("Uso: setuid [-l] id\n");
-            return;
-        }
         if ((pw = getpwnam(tr[1])) == NULL) {
             printf("Usuario no existente %s\n", tr[1]);
             return;
         }
         uid = pw->pw_uid;
     } else {
-        errno = 0;
-        val = strtol(tr[0], &endptr, 10);
-        if (tr[0] == endptr || *endptr != '\0' || errno == ERANGE || val < 0) {
-            printf("UID no valido: %s\n", tr[0]);
-            return;
-        }
-        uid = (uid_t)val;
+        uid = (uid_t)atoi(tr[0]);
     }
 
     if (setuid(uid) == -1) {
@@ -82,38 +70,25 @@ void Cmd_setuid (char *tr[]) {
 void Cmd_prio (char *tr[]) {
     pid_t pid;
     int prio;
-    char *endptr;
-    long val;
+    char msg[128];
 
     if (tr[0] == NULL) {
         pid = getpid();
-    } else {
-        errno = 0;
-        val = strtol(tr[0], &endptr, 10);
-        if (tr[0] == endptr || *endptr != '\0' || errno == ERANGE || val < 0) {
-            printf("PID no válido: %s\n", tr[0]);
-            return;
-        }
-        pid = (pid_t)val;
     }
+    pid = (pid_t)atoi(tr[0]);
+
 
     if (tr[0] == NULL || tr[1] == NULL) {
         errno = 0;
         prio = getpriority(PRIO_PROCESS, pid);
         if (prio == -1 && errno != 0) {
-            perror("Imposible obtener prioridad");
-            return;
+            snprintf(msg, sizeof(msg), "Imposible obtener prioridad del proceso %d", (int)pid);
+            perror(msg);
         }
         printf("Prioridad del proceso %d es %d\n", (int)pid, prio);
     } else {
-        errno = 0;
-        val = strtol(tr[1], &endptr, 10);
-
-        if (tr[1] == endptr || *endptr != '\0' || errno == ERANGE) {
-            printf("Prioridad no válida: %s\n", tr[1]);
-            return;
+        if (setpriority(PRIO_PROCESS, pid, atoi(tr[1])) == -1) {
+            printf("imposible cambiar la prioridad del proceso  %d:%s\n", (int)pid, strerror(errno));
         }
-        if (setpriority(PRIO_PROCESS, pid, (int)val) == -1)
-            perror("Imposible cambiar dirección");
     }
 }
