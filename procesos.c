@@ -10,11 +10,47 @@
 
 #include "procesos.h"
 
+#define MAXVAR 1024
+
+extern char **environ;
 static char **main_envp = NULL;
 
 void EnviromentInit(char *ent[]) {
     main_envp = ent;
-    (void)main_envp;
+}
+
+int BuscarVariable (char * var, char *e[])  /*busca una variable en el entorno que se le pasa como parametro*/
+{                                           /*devuelve la posicion de la variable en el entorno, -1 si no existe*/
+  int pos=0;
+  char aux[MAXVAR];
+  
+  strcpy (aux,var);
+  strcat (aux,"=");
+  
+  while (e[pos]!=NULL)
+    if (!strncmp(e[pos],aux,strlen(aux)))
+      return (pos);
+    else 
+      pos++;
+  errno=ENOENT;   /*no hay tal variable*/
+  return(-1);
+}
+
+int CambiarVariable(char * var, char * valor, char *e[]) /*cambia una variable en el entorno que se le pasa como parametro*/
+{                                                        /*lo hace directamente, no usa putenv*/
+  int pos;
+  char *aux;
+   
+  if ((pos=BuscarVariable(var,e))==-1)
+    return(-1);
+ 
+  if ((aux=(char *)malloc(strlen(var)+strlen(valor)+2))==NULL)
+	return -1;
+  strcpy(aux,var);
+  strcat(aux,"=");
+  strcat(aux,valor);
+  e[pos]=aux;
+  return (pos);
 }
 
 void Cmd_fork (char *tr[])
@@ -46,32 +82,20 @@ void Cmd_getuid (char *tr[]) {
 void Cmd_setuid (char *tr[]) {
     uid_t uid;
     struct passwd *pw;
-    char *endptr;
-    long val;
 
-    if (tr[0] == NULL) {
+    if (tr[0] == NULL || (!strcmp(tr[0], "-l") && tr[1] == NULL)) {
         Cmd_getuid(tr);
         return;
     }
 
     if (!strcmp(tr[0], "-l")) {
-        if (tr[1] == NULL) {
-            printf("Uso: setuid [-l] id\n");
-            return;
-        }
         if ((pw = getpwnam(tr[1])) == NULL) {
             printf("Usuario no existente %s\n", tr[1]);
             return;
         }
         uid = pw->pw_uid;
     } else {
-        errno = 0;
-        val = strtol(tr[0], &endptr, 10);
-        if (tr[0] == endptr || *endptr != '\0' || errno == ERANGE || val < 0) {
-            printf("UID no valido: %s\n", tr[0]);
-            return;
-        }
-        uid = (uid_t)val;
+        uid = (uid_t)atoi(tr[0]);
     }
 
     if (setuid(uid) == -1) {
@@ -82,38 +106,101 @@ void Cmd_setuid (char *tr[]) {
 void Cmd_prio (char *tr[]) {
     pid_t pid;
     int prio;
-    char *endptr;
-    long val;
+    char msg[128];
 
     if (tr[0] == NULL) {
         pid = getpid();
     } else {
-        errno = 0;
-        val = strtol(tr[0], &endptr, 10);
-        if (tr[0] == endptr || *endptr != '\0' || errno == ERANGE || val < 0) {
-            printf("PID no válido: %s\n", tr[0]);
-            return;
-        }
-        pid = (pid_t)val;
+        pid = (pid_t)atoi(tr[0]);
     }
+
 
     if (tr[0] == NULL || tr[1] == NULL) {
         errno = 0;
         prio = getpriority(PRIO_PROCESS, pid);
         if (prio == -1 && errno != 0) {
-            perror("Imposible obtener prioridad");
-            return;
+            snprintf(msg, sizeof(msg), "Imposible obtener prioridad del proceso %d", (int)pid);
+            perror(msg);
         }
         printf("Prioridad del proceso %d es %d\n", (int)pid, prio);
     } else {
-        errno = 0;
-        val = strtol(tr[1], &endptr, 10);
-
-        if (tr[1] == endptr || *endptr != '\0' || errno == ERANGE) {
-            printf("Prioridad no válida: %s\n", tr[1]);
-            return;
+        if (setpriority(PRIO_PROCESS, pid, atoi(tr[1])) == -1) {
+            printf("imposible cambiar la prioridad del proceso  %d:%s\n", (int)pid, strerror(errno));
         }
-        if (setpriority(PRIO_PROCESS, pid, (int)val) == -1)
-            perror("Imposible cambiar dirección");
     }
 }
+
+static void ImprimirEntorno(char *env[], const char *nombre_entorno) {
+    int i;
+    if (env == NULL)
+        return;
+    for (i = 0; env[i] != NULL; i++)
+        printf("%p->%s[%d]=(%p) %s\n",
+               (void *)&env[i], nombre_entorno, i, (void *)env[i], env[i]);
+}
+
+void Cmd_showenv(char *tr[]) {
+    if (tr[0] == NULL) {
+        ImprimirEntorno(main_envp, "main arg3");
+    } else if (!strcmp(tr[0], "-environ")) {
+        ImprimirEntorno(environ, "environ");
+    } else if (!strcmp(tr[0], "-addr")) {
+        printf("environ:   %p (almacenado en %p)\n", (void *)environ, (void *)&environ);
+        printf("main arg3: %p (almacenado en %p)\n", (void *)main_envp, (void *)&main_envp);
+    } else {
+        printf("Uso: showenv [-environ|-addr]\n");
+    }
+}
+
+void Cmd_showvar(char *tr[])
+{
+    int pos;
+    char *val_getenv;
+
+    if (tr[0] == NULL) {
+        ImprimirEntorno(main_envp, "main arg3");
+        return;
+    }
+
+    if ((pos = BuscarVariable(tr[0], main_envp)) != -1)
+        printf("Con arg3 main %s(%p) @%p\n",
+               main_envp[pos], (void *)main_envp[pos], (void *)&main_envp[pos]);
+
+    if ((pos = BuscarVariable(tr[0], environ)) != -1)
+        printf("  Con environ %s(%p) @%p\n",
+               environ[pos], (void *)environ[pos], (void *)&environ[pos]);
+
+    if ((val_getenv = getenv(tr[0])) != NULL)
+        printf("   Con getenv %s(%p)\n",
+               val_getenv, (void *)val_getenv);
+}
+
+void Cmd_changevar(char *tr[]) {
+    char *aux;
+
+    if (tr[0] == NULL || tr[1] == NULL || tr[2] == NULL) {
+        printf("Uso: changevar [-a|-e|-p] var valor\n");
+        return;
+    }
+
+    if (!strcmp(tr[0], "-a")) {
+        if (CambiarVariable(tr[1], tr[2], main_envp) == -1)
+            perror("Imposible cambiar variable");
+    } else if (!strcmp(tr[0], "-e")) {
+        if (CambiarVariable(tr[1], tr[2], environ) == -1)
+            perror("Imposible cambiar variable");
+    } else if (!strcmp(tr[0], "-p")) {
+        if ((aux = malloc(strlen(tr[1]) + strlen(tr[2]) + 2)) == NULL) {
+            perror("Imposible reservar memoria");
+            return;
+        }
+        sprintf(aux, "%s=%s", tr[1], tr[2]);
+        if (putenv(aux) != 0) {
+            perror("Imposible cambiar variable");
+            free(aux);
+        }
+    } else {
+        printf("Uso: changevar [-a|-e|-p] var valor\n");
+    }
+}
+

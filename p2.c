@@ -73,6 +73,9 @@ static struct COMANDO C[]={
    {"getuid", Cmd_getuid},
    {"setuid", Cmd_setuid},
    {"prio", Cmd_prio},
+   {"showenv", Cmd_showenv},
+   {"showvar", Cmd_showvar},
+   {"changevar", Cmd_changevar},
    {NULL,NULL},
   };
 
