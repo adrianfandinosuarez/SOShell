@@ -8,6 +8,7 @@
 #include <sys/wait.h>
 #include <sys/resource.h>
 #include <time.h>
+#include <signal.h>
 
 #include "procesos.h"
 #include "path.h"
@@ -21,6 +22,85 @@
 #define EST_FINISHED 1
 #define EST_SIGNALED 2
 #define EST_STOPPED  3
+
+struct SEN { 
+    char *nombre; 
+    int senal; };
+
+/*las siguientes funciones nos permiten obtener el nombre de una senal a partir
+del número y viceversa */
+static struct SEN sigstrnum[]={   
+	{"HUP", SIGHUP},
+	{"INT", SIGINT},
+	{"QUIT", SIGQUIT},
+	{"ILL", SIGILL}, 
+	{"TRAP", SIGTRAP},
+	{"ABRT", SIGABRT},
+	{"IOT", SIGIOT},
+	{"BUS", SIGBUS},
+	{"FPE", SIGFPE},
+	{"KILL", SIGKILL},
+	{"USR1", SIGUSR1},
+	{"SEGV", SIGSEGV},
+	{"USR2", SIGUSR2}, 
+	{"PIPE", SIGPIPE},
+	{"ALRM", SIGALRM},
+	{"TERM", SIGTERM},
+	{"CHLD", SIGCHLD},
+	{"CONT", SIGCONT},
+	{"STOP", SIGSTOP},
+	{"TSTP", SIGTSTP}, 
+	{"TTIN", SIGTTIN},
+	{"TTOU", SIGTTOU},
+	{"URG", SIGURG},
+	{"XCPU", SIGXCPU},
+	{"XFSZ", SIGXFSZ},
+	{"VTALRM", SIGVTALRM},
+	{"PROF", SIGPROF},
+	{"WINCH", SIGWINCH}, 
+	{"IO", SIGIO},
+	{"SYS", SIGSYS},
+/*senales que no hay en todas partes*/
+#ifdef SIGPOLL
+	{"POLL", SIGPOLL},
+#endif
+#ifdef SIGPWR
+	{"PWR", SIGPWR},
+#endif
+#ifdef SIGEMT
+	{"EMT", SIGEMT},
+#endif
+#ifdef SIGINFO
+	{"INFO", SIGINFO},
+#endif
+#ifdef SIGSTKFLT
+	{"STKFLT", SIGSTKFLT},
+#endif
+#ifdef SIGCLD
+	{"CLD", SIGCLD},
+#endif
+#ifdef SIGLOST
+	{"LOST", SIGLOST},
+#endif
+#ifdef SIGCANCEL
+	{"CANCEL", SIGCANCEL},
+#endif
+#ifdef SIGTHAW
+	{"THAW", SIGTHAW},
+#endif
+#ifdef SIGFREEZE
+	{"FREEZE", SIGFREEZE},
+#endif
+#ifdef SIGLWP
+	{"LWP", SIGLWP},
+#endif
+#ifdef SIGWAITING
+	{"WAITING", SIGWAITING},
+#endif
+ 	{NULL,-1},
+	};    /*fin array sigstrnum */
+
+
 
 extern char **environ;
 static char **main_envp = NULL;
@@ -394,3 +474,116 @@ void Cmd_splanopri(char *tr[]) {
         LanzarProceso(tr + 1, MODO_SPLANO, 1, atoi(tr[0]));
 }
 
+static void ActualizarEstadoProceso(tProceso *p)
+{
+    int wstatus;
+    pid_t res;
+
+    if (p == NULL)
+        return;
+
+    // waitpid solo reporta una vez la terminación; si ya terminó, no repetir 
+    if (p->estado == EST_FINISHED || p->estado == EST_SIGNALED)
+        return;
+
+    res = waitpid(p->pid, &wstatus, WNOHANG | WUNTRACED | WCONTINUED);
+    if (res == p->pid) {
+        if (WIFEXITED(wstatus)) { //salida normall
+            p->estado = EST_FINISHED;
+            p->info_estado = WEXITSTATUS(wstatus);
+        } else if (WIFSIGNALED(wstatus)) { //muerto por una señal. Guardamos el numero de señal
+            p->estado = EST_SIGNALED;
+            p->info_estado = WTERMSIG(wstatus);
+        } else if (WIFSTOPPED(wstatus)) { //pausado por una señal
+            p->estado = EST_STOPPED;
+            p->info_estado = WSTOPSIG(wstatus);
+        } else if (WIFCONTINUED(wstatus)) { //estaba pausado y se reanudo con SIGCONT
+            p->estado = EST_ACTIVE;
+            p->info_estado = 0;
+        }
+    }
+}
+
+char *NombreSenal(int sen)  /*devuelve el nombre senal a partir de la senal*/ 
+{			/* para sitios donde no hay sig2str*/
+ int i;
+  for (i=0; sigstrnum[i].nombre!=NULL; i++)
+  	if (sen==sigstrnum[i].senal)
+		return sigstrnum[i].nombre;
+ return ("SIGUNKNOWN");
+}
+
+void Cmd_jobs(char *tr[]) {
+    
+    int i, prio;
+    tProceso *p;
+    (void)tr;
+
+    for (i = 0; (p = (tProceso *)GetElementoAtPos(LP, i)) != NULL; i++) {
+        // Consultamos si el proceso cambió de estado antes de imprimirlo
+        ActualizarEstadoProceso(p);
+
+        //ponemos errno a 0 antes porque getpriority puede devolver -1 como prioridad válida
+        errno = 0;
+        prio = getpriority(PRIO_PROCESS, p->pid); //la prioridad se pide al momento porque puede cambiar
+        if (prio == -1 && errno != 0) // FALLO
+            prio = -1;
+
+        printf("%d %s prio=%d ", (int)p->pid, p->fecha, prio);
+
+        switch (p->estado) {
+            case EST_ACTIVE:
+                printf("ACTIVE");
+                break;
+            case EST_FINISHED:
+                printf("FINISHED (%d)", p->info_estado);
+                break;
+            case EST_SIGNALED:
+                // NombreSenal convierte el número de señal en su nombre (ej. KILL, TERM)
+                printf("SIGNALED (%s)", NombreSenal(p->info_estado));
+                break;
+            case EST_STOPPED:
+                printf("STOPPED (%s)", NombreSenal(p->info_estado));
+                break;
+        }
+
+        printf(" %s\n", p->cmdline);
+    }
+}
+
+void Cmd_deljobs(char *tr[]) {
+        
+    //Flags para los procesos a borrar
+    int del_term = 0, del_sig = 0;
+    int i=0;
+    tProceso *p;
+
+    if (tr[0] == NULL) {
+        printf("Uso: deljobs -term|-sig\n");
+        return;
+    }
+
+    for (i = 0; tr[i] != NULL; i++) {
+        if (!strcmp(tr[i], "-term"))
+            del_term = 1;
+        else if (!strcmp(tr[i], "-sig"))
+            del_sig = 1;
+        else {
+            printf("Uso: deljobs -term|-sig\n");
+            return;
+        }
+    }
+
+    while ((p = (tProceso *)GetElementoAtPos(LP, i)) != NULL) {
+        // Actualizamos el estado antes por si terminó sin haber ejecutado 'jobs' primero
+        ActualizarEstadoProceso(p);
+
+        if ((del_term && p->estado == EST_FINISHED) ||
+            (del_sig && p->estado == EST_SIGNALED)) {
+            BorrarElementoAtPos(LP, i);
+        } else {
+            i++;
+        }
+    }
+
+}

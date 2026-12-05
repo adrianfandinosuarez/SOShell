@@ -1,6 +1,7 @@
 #ifndef PROCESOS_H
 #define PROCESOS_H
 
+
 void EnviromentInit(char *envp[]);
 
 void Cmd_fork(char *tr[]);
@@ -16,5 +17,7 @@ void Cmd_pplano(char *tr[]);
 void Cmd_pplanopri(char *tr[]);
 void Cmd_splano(char *tr[]);
 void Cmd_splanopri(char *tr[]);
+void Cmd_jobs(char *tr[]);
+void Cmd_deljobs(char *tr[]);
 
 #endif

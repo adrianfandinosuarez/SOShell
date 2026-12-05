@@ -79,6 +79,8 @@ static struct COMANDO C[]={
    {"pplanopri", Cmd_pplanopri},
    {"splano", Cmd_splano},
    {"splanopri", Cmd_splanopri},
+   {"jobs", Cmd_jobs},
+   {"deljobs", Cmd_deljobs},
    {NULL,NULL},
   };
 
